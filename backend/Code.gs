@@ -495,6 +495,8 @@ function handleAskAi(ss, data) {
   var generatedText = "";
   var lastError = "";
   var lastCode = 0;
+  var priorityError = "";
+  var priorityCode = 0;
 
   for (var m = 0; m < allTargets.length; m++) {
     try {
@@ -537,6 +539,10 @@ function handleAskAi(ss, data) {
         }
       } else {
         lastError = (jsonRes.error && jsonRes.error.message) ? jsonRes.error.message : ("HTTP " + responseCode);
+        if (responseCode === 400 || responseCode === 401 || responseCode === 403 || responseCode === 429) {
+          priorityCode = responseCode;
+          priorityError = lastError;
+        }
       }
     } catch (err) {
       lastError = err.toString();
@@ -551,12 +557,14 @@ function handleAskAi(ss, data) {
     });
   }
 
-  Logger.log("Archive AI error (" + lastCode + "): " + lastError);
-  var userMsg = "تعذر الاتصال بالمساعد الذكي حالياً، يرجى المحاولة لاحقاً.";
-  if (lastCode === 400 || lastCode === 401 || lastCode === 403) {
-    userMsg = "مفتاح GEMINI_API_KEY غير صالح أو غير مفعّل لهذا المشروع.";
-  } else if (lastCode === 429) {
-    userMsg = "تم استهلاك حصة Gemini API المؤقتة (Quota)، يرجى المحاولة بعد قليل.";
+  var finalCode = priorityCode || lastCode;
+  var finalError = String(priorityError || lastError || "").replace(/AIza[0-9A-Za-z_-]{10,}/g, "***").slice(0, 140);
+  Logger.log("Archive AI error (" + finalCode + "): " + finalError);
+  var userMsg = "تعذر الاتصال بالمساعد الذكي (" + finalCode + "): " + (finalError || "يرجى المحاولة لاحقاً.");
+  if (finalCode === 400 || finalCode === 401 || finalCode === 403) {
+    userMsg = "مفتاح GEMINI_API_KEY غير صالح أو غير مفعّل لهذا المشروع (" + finalCode + "): " + finalError;
+  } else if (finalCode === 429) {
+    userMsg = "تم استهلاك حصة Gemini API المؤقتة (Quota - 429)، يرجى المحاولة بعد قليل.";
   }
   return createJsonResponse({ status: "error", message: userMsg });
 }
@@ -586,7 +594,8 @@ function getAiModelTargets() {
     { version: "v1beta", model: "gemini-2.5-flash" },
     { version: "v1beta", model: "gemini-2.5-flash-lite" },
     { version: "v1beta", model: "gemini-2.0-flash" },
-    { version: "v1beta", model: "gemini-3.5-flash-lite" }
+    { version: "v1beta", model: "gemini-1.5-flash" },
+    { version: "v1beta", model: "gemini-1.5-flash-latest" }
   ];
 
   for (var i = 0; i < defaults.length; i++) {
