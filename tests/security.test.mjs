@@ -15,7 +15,7 @@ import {
   parseBusySlots,
 } from '../src/utils/schedule.js';
 
-const ROOT = 'c:\\Users\\lenovo\\Downloads\\alwafaa-archive';
+const ROOT = process.cwd();
 
 function loadGasRuntime({ properties = {}, sheets = {}, lockAvailable = true } = {}) {
   const code = fs.readFileSync(path.join(ROOT, 'backend/Code.gs'), 'utf8');
