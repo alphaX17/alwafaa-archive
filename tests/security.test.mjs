@@ -255,7 +255,8 @@ test('Code.gs authenticated CRUD, formula sanitization, live AI context + HMAC, 
   });
   assert.equal(aiRes.status, 'success');
   assert.ok(aiRes.turnSig);
-  const sentPayload = JSON.parse(gas.fetchedCalls[0].opts.payload);
+  const aiCall = gas.fetchedCalls.find((c) => c.url.includes(':generateContent'));
+  const sentPayload = JSON.parse(aiCall.opts.payload);
   assert.equal(sentPayload.contents.length, 1);
   assert.match(sentPayload.system_instruction.parts[0].text, /تصميم/);
 

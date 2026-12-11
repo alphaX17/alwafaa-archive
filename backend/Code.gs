@@ -490,13 +490,16 @@ function handleAskAi(ss, data) {
   };
 
   var targets = getAiModelTargets();
+  var discovered = discoverActiveFlashModels(apiKey, targets);
+  var allTargets = targets.concat(discovered);
   var generatedText = "";
   var lastError = "";
+  var lastCode = 0;
 
-  for (var m = 0; m < targets.length; m++) {
+  for (var m = 0; m < allTargets.length; m++) {
     try {
-      var targetVer = targets[m].version;
-      var targetMod = targets[m].model;
+      var targetVer = allTargets[m].version;
+      var targetMod = allTargets[m].model;
       var apiUrl = "https://generativelanguage.googleapis.com/" + targetVer + "/models/" + targetMod + ":generateContent?key=" + encodeURIComponent(apiKey);
       var options = {
         method: "post",
@@ -508,6 +511,7 @@ function handleAskAi(ss, data) {
 
       var response = UrlFetchApp.fetch(apiUrl, options);
       var responseCode = response.getResponseCode();
+      lastCode = responseCode;
       var jsonRes = JSON.parse(response.getContentText() || "{}");
 
       if (responseCode === 400 && payload.generationConfig && payload.generationConfig.thinkingConfig) {
@@ -516,6 +520,7 @@ function handleAskAi(ss, data) {
         options.payload = JSON.stringify(plainPayload);
         response = UrlFetchApp.fetch(apiUrl, options);
         responseCode = response.getResponseCode();
+        lastCode = responseCode;
         jsonRes = JSON.parse(response.getContentText() || "{}");
       }
 
@@ -546,8 +551,25 @@ function handleAskAi(ss, data) {
     });
   }
 
-  Logger.log("Archive AI error: " + lastError);
-  return createJsonResponse({ status: "error", message: "تعذر الاتصال بالمساعد الذكي حالياً، يرجى المحاولة لاحقاً." });
+  Logger.log("Archive AI error (" + lastCode + "): " + lastError);
+  var userMsg = "تعذر الاتصال بالمساعد الذكي حالياً، يرجى المحاولة لاحقاً.";
+  if (lastCode === 400 || lastCode === 401 || lastCode === 403) {
+    userMsg = "مفتاح GEMINI_API_KEY غير صالح أو غير مفعّل لهذا المشروع.";
+  } else if (lastCode === 429) {
+    userMsg = "تم استهلاك حصة Gemini API المؤقتة (Quota)، يرجى المحاولة بعد قليل.";
+  }
+  return createJsonResponse({ status: "error", message: userMsg });
+}
+
+function testArchiveAi() {
+  var apiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+  if (!apiKey) {
+    Logger.log("GEMINI_API_KEY غير موجود في سمات النص البرمجي.");
+    return;
+  }
+  apiKey = apiKey.trim();
+  var listResp = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(apiKey), { muteHttpExceptions: true });
+  Logger.log("Models HTTP " + listResp.getResponseCode() + ": " + listResp.getContentText().slice(0, 600));
 }
 
 function getAiModelTargets() {
@@ -559,16 +581,44 @@ function getAiModelTargets() {
       if (parsed && parsed.model && parsed.version) targets.push(parsed);
     } catch (e) {}
   }
+
   var defaults = [
     { version: "v1beta", model: "gemini-2.5-flash" },
+    { version: "v1beta", model: "gemini-2.5-flash-lite" },
     { version: "v1beta", model: "gemini-2.0-flash" },
-    { version: "v1beta", model: "gemini-1.5-flash" }
+    { version: "v1beta", model: "gemini-3.5-flash-lite" }
   ];
+
   for (var i = 0; i < defaults.length; i++) {
     var exists = targets.some(function (t) { return t.model === defaults[i].model; });
     if (!exists) targets.push(defaults[i]);
   }
   return targets;
+}
+
+function discoverActiveFlashModels(apiKey, existingTargets) {
+  var extra = [];
+  if (!apiKey) return extra;
+  try {
+    var listResp = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(apiKey), { muteHttpExceptions: true });
+    if (listResp.getResponseCode() === 200) {
+      var listJson = JSON.parse(listResp.getContentText() || "{}");
+      if (Array.isArray(listJson.models)) {
+        for (var m = 0; m < listJson.models.length; m++) {
+          var item = listJson.models[m];
+          var methods = item.supportedGenerationMethods || [];
+          if (methods.indexOf("generateContent") !== -1) {
+            var raw = String(item.name || "").replace(/^models\//, "");
+            if (raw.indexOf("flash") !== -1) {
+              var already = existingTargets.some(function (t) { return t.model === raw; });
+              if (!already) extra.push({ version: "v1beta", model: raw });
+            }
+          }
+        }
+      }
+    }
+  } catch (eList) {}
+  return extra;
 }
 
 function buildLiveArchiveContext(ss) {
