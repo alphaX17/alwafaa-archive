@@ -69,7 +69,7 @@ function renderFormattedReply(rawText) {
   });
 }
 
-export default function AIAssistant({ token, onUnauthorized }) {
+export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
@@ -273,7 +273,7 @@ export default function AIAssistant({ token, onUnauthorized }) {
               className="flex-1 p-3.5 space-y-3 overflow-y-auto text-xs leading-relaxed custom-scrollbar"
             >
               <div className="p-3.5 rounded-2xl rounded-tr-none bg-slate-100 dark:bg-[#131e3a] text-slate-800 dark:text-slate-200 border border-slate-200/50 dark:border-slate-800">
-                أهلاً بك! أنا مطّلع لحظياً على كل الأعضاء، جداول فراغهم، مواهبهم، الأغراض، الأفكار، والرزنامة. اسألني أي سؤال!
+                {adminName ? `أهلاً بك ${adminName}! ` : 'أهلاً بك! '}أنا مطّلع لحظياً على كل الأعضاء، جداول فراغهم، مواهبهم، الأغراض، الأفكار، والرزنامة. اسألني أي سؤال!
               </div>
 
               {messages.map((msg) => (

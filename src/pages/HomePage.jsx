@@ -145,6 +145,7 @@ export default function HomePage() {
         setSession({ adminName, token: data.adminToken });
         setStudentId('');
         setPasscode('');
+        showToast(`مرحباً، ${adminName}`, 'success');
       } else {
         setLoginError(data?.message || 'بيانات الدخول غير صحيحة.');
       }
@@ -316,6 +317,18 @@ export default function HomePage() {
         </div>
       ) : (
         <div ref={scopeRef} className="space-y-6 sm:space-y-8">
+          {/* Minimalist Admin Greeting */}
+          <div className="js-home-card flex items-center justify-between px-1">
+            <div>
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
+                مرحباً، {session?.adminName || 'مشرف الأرشيف'}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                نظرة سريعة على حالة الأرشيف والأعضاء المتاحين الآن
+              </p>
+            </div>
+          </div>
+
           {/* Top Minimalist Card: Active Members */}
           <SpotlightCard className="js-home-card rounded-3xl">
             <Link
@@ -746,7 +759,13 @@ export default function HomePage() {
         onConfirm={handleDeleteEvent}
       />
 
-      {isAuthenticated && <AIAssistant token={session.token} onUnauthorized={handleUnauthorized} />}
+      {isAuthenticated && (
+        <AIAssistant
+          token={session.token}
+          adminName={session?.adminName}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
     </Layout>
   );
 }
