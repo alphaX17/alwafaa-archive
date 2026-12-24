@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Send, Sparkles, X } from 'lucide-react';
+import { Check, Copy, Mic, Send, Sparkles, X } from 'lucide-react';
 import { postAction } from '../api/client';
 import { sanitizeExternalUrl } from '../utils/security';
 
@@ -32,7 +32,53 @@ function extractSpeechTranscript(results) {
   return { finalText, interimText };
 }
 
-function renderFormattedReply(rawText) {
+function CopyButton({ text, label = 'نسخ' }) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    const value = String(text || '').trim();
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+      } catch {}
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-500 dark:text-slate-400 hover:text-gold-600 dark:hover:text-gold-400 hover:bg-slate-200/70 dark:hover:bg-slate-800/80 transition cursor-pointer"
+      title={label}
+    >
+      {copied ? (
+        <>
+          <Check className="w-3 h-3 text-emerald-500" />
+          <span className="text-emerald-600 dark:text-emerald-400">تم النسخ</span>
+        </>
+      ) : (
+        <>
+          <Copy className="w-3 h-3" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
+function renderFormattedLines(rawText, keyPrefix) {
   const lines = String(rawText || '').split('\n');
   const tokenRegex =
     /(https:\/\/[^\s<>"'`]+|[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9._-]+|\*\*[^*]+\*\*)/g;
@@ -53,7 +99,7 @@ function renderFormattedReply(rawText) {
         if (safeHref) {
           parts.push(
             <a
-              key={`${lineIdx}-${match.index}`}
+              key={`${keyPrefix}-${lineIdx}-${match.index}`}
               href={safeHref}
               target="_blank"
               rel="noopener noreferrer"
@@ -68,7 +114,7 @@ function renderFormattedReply(rawText) {
       } else if (token.includes('@') && !token.startsWith('**')) {
         parts.push(
           <a
-            key={`${lineIdx}-${match.index}`}
+            key={`${keyPrefix}-${lineIdx}-${match.index}`}
             href={`mailto:${token}`}
             className="text-gold-500 hover:underline font-bold"
           >
@@ -76,7 +122,7 @@ function renderFormattedReply(rawText) {
           </a>
         );
       } else if (token.startsWith('**') && token.endsWith('**')) {
-        parts.push(<strong key={`${lineIdx}-${match.index}`}>{token.slice(2, -2)}</strong>);
+        parts.push(<strong key={`${keyPrefix}-${lineIdx}-${match.index}`}>{token.slice(2, -2)}</strong>);
       } else {
         parts.push(token);
       }
@@ -88,10 +134,47 @@ function renderFormattedReply(rawText) {
     }
 
     return (
-      <span key={lineIdx}>
+      <span key={`${keyPrefix}-${lineIdx}`}>
         {parts}
         {lineIdx < lines.length - 1 && <br />}
       </span>
+    );
+  });
+}
+
+function renderFormattedReply(rawText) {
+  const source = String(rawText || '');
+  const segments = source.split(/```(?:[a-zA-Z0-9_-]*\n)?([\s\S]*?)```/g);
+  if (segments.length === 1) {
+    return renderFormattedLines(source, 'txt');
+  }
+
+  return segments.map((seg, idx) => {
+    const isCodeBlock = idx % 2 === 1;
+    if (isCodeBlock) {
+      const cleanBlock = seg.trim();
+      if (!cleanBlock) return null;
+      return (
+        <div
+          key={`blk-${idx}`}
+          className="my-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-[#0c1427] overflow-hidden"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-[#090f1e]">
+            <span className="text-[10px] font-bold text-slate-400">نص جاهز للنسخ</span>
+            <CopyButton text={cleanBlock} label="نسخ النص" />
+          </div>
+          <pre className="p-2.5 text-[11px] leading-relaxed whitespace-pre-wrap break-words font-sans text-slate-800 dark:text-slate-100 select-all">
+            {cleanBlock}
+          </pre>
+        </div>
+      );
+    }
+    const trimmed = seg.replace(/^\n+|\n+$/g, '');
+    if (!trimmed) return null;
+    return (
+      <div key={`txt-${idx}`} className="my-0.5">
+        {renderFormattedLines(trimmed, `seg-${idx}`)}
+      </div>
     );
   });
 }
@@ -342,17 +425,22 @@ export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
               {messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={msg.isUser ? 'flex justify-end' : 'flex items-start gap-2 max-w-[92%]'}
+                  className={msg.isUser ? 'flex justify-end' : 'flex flex-col items-start gap-1 max-w-[92%]'}
                 >
                   <div
                     className={
                       msg.isUser
                         ? 'p-3 rounded-2xl rounded-tl-none bg-clubNavy-light dark:bg-gold-500 text-white dark:text-slate-950 font-medium'
-                        : 'p-3 rounded-2xl rounded-tr-none bg-slate-100 dark:bg-[#131e3a] text-slate-800 dark:text-slate-200 border border-slate-200/50 dark:border-slate-800'
+                        : 'p-3 rounded-2xl rounded-tr-none bg-slate-100 dark:bg-[#131e3a] text-slate-800 dark:text-slate-200 border border-slate-200/50 dark:border-slate-800 w-full'
                     }
                   >
                     {msg.isUser ? msg.text : renderFormattedReply(msg.text)}
                   </div>
+                  {!msg.isUser && msg.text && (
+                    <div className="px-1">
+                      <CopyButton text={msg.text} label="نسخ الرد" />
+                    </div>
+                  )}
                 </div>
               ))}
 
