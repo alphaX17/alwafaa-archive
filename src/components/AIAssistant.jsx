@@ -5,6 +5,33 @@ import { sanitizeExternalUrl } from '../utils/security';
 
 const MAX_PROMPT_CHARS = 800;
 
+function extractSpeechTranscript(results) {
+  let finalText = '';
+  let interimText = '';
+  let lastFinal = '';
+
+  for (let i = 0; i < results.length; i += 1) {
+    const chunk = String(results[i]?.[0]?.transcript || '').trim();
+    if (!chunk) continue;
+    if (results[i].isFinal) {
+      // Android Chrome sometimes repeats or emits cumulative final chunks
+      if (chunk === lastFinal || (finalText && finalText.endsWith(chunk))) {
+        continue;
+      }
+      if (lastFinal && chunk.startsWith(lastFinal)) {
+        finalText = `${finalText.slice(0, finalText.length - lastFinal.length)}${chunk}`.trim();
+      } else {
+        finalText = finalText ? `${finalText} ${chunk}` : chunk;
+      }
+      lastFinal = chunk;
+    } else {
+      interimText = interimText ? `${interimText} ${chunk}` : chunk;
+    }
+  }
+
+  return { finalText, interimText };
+}
+
 function renderFormattedReply(rawText) {
   const lines = String(rawText || '').split('\n');
   const tokenRegex =
@@ -79,6 +106,10 @@ export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
 
   const historyRef = useRef([]);
   const recognitionRef = useRef(null);
+  const shouldRecordRef = useRef(false);
+  const sessionPrefixRef = useRef('');
+  const currentFinalRef = useRef('');
+  const restartTimerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -91,31 +122,52 @@ export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
     rec.lang = 'ar-LB';
     rec.continuous = true;
     rec.interimResults = true;
-    let baseTranscript = '';
 
     rec.onstart = () => {
+      currentFinalRef.current = '';
       setIsRecording(true);
-      baseTranscript = inputRef.current?.value || '';
     };
     rec.onresult = (event) => {
-      let currentFinal = '';
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        if (event.results[i].isFinal) currentFinal += `${event.results[i][0].transcript} `;
-        else interim += event.results[i][0].transcript;
-      }
-      if (currentFinal) {
-        baseTranscript = `${baseTranscript ? `${baseTranscript.trim()} ` : ''}${currentFinal.trim()}`;
-      }
-      setInput(`${baseTranscript}${interim ? ` ${interim}` : ''}`.trim().slice(0, MAX_PROMPT_CHARS));
+      const { finalText, interimText } = extractSpeechTranscript(event.results);
+      currentFinalRef.current = finalText;
+      const combined = [sessionPrefixRef.current, finalText, interimText].filter(Boolean).join(' ').trim();
+      setInput(combined.slice(0, MAX_PROMPT_CHARS));
     };
     rec.onerror = (e) => {
-      if (e.error !== 'no-speech') setIsRecording(false);
+      const fatalErrors = ['not-allowed', 'service-not-allowed', 'audio-capture'];
+      if (fatalErrors.includes(e.error)) {
+        shouldRecordRef.current = false;
+        setIsRecording(false);
+      }
     };
-    rec.onend = () => setIsRecording(false);
+    rec.onend = () => {
+      if (currentFinalRef.current) {
+        sessionPrefixRef.current = [sessionPrefixRef.current, currentFinalRef.current]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        currentFinalRef.current = '';
+      }
+      if (shouldRecordRef.current) {
+        clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = setTimeout(() => {
+          if (!shouldRecordRef.current) return;
+          try {
+            rec.start();
+          } catch {
+            shouldRecordRef.current = false;
+            setIsRecording(false);
+          }
+        }, 120);
+      } else {
+        setIsRecording(false);
+      }
+    };
 
     recognitionRef.current = rec;
     return () => {
+      shouldRecordRef.current = false;
+      clearTimeout(restartTimerRef.current);
       try {
         rec.stop();
       } catch {}
@@ -126,7 +178,9 @@ export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
     if (isOpen) {
       if (window.innerWidth >= 640) inputRef.current?.focus();
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    } else if (recognitionRef.current && isRecording) {
+    } else if (recognitionRef.current && (isRecording || shouldRecordRef.current)) {
+      shouldRecordRef.current = false;
+      clearTimeout(restartTimerRef.current);
       try {
         recognitionRef.current.stop();
       } catch {}
@@ -149,14 +203,19 @@ export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
 
   function toggleVoice() {
     if (!recognitionRef.current) return;
-    if (!isRecording) {
+    if (!isRecording && !shouldRecordRef.current) {
       try {
-        setInput('');
+        shouldRecordRef.current = true;
+        sessionPrefixRef.current = inputRef.current?.value?.trim() || '';
+        currentFinalRef.current = '';
         recognitionRef.current.start();
       } catch {
+        shouldRecordRef.current = false;
         setIsRecording(false);
       }
     } else {
+      shouldRecordRef.current = false;
+      clearTimeout(restartTimerRef.current);
       try {
         recognitionRef.current.stop();
       } catch {}
@@ -171,7 +230,11 @@ export default function AIAssistant({ token, adminName = '', onUnauthorized }) {
 
     setMessages((prev) => [...prev, { id: Date.now(), isUser: true, text: userPrompt }]);
     setInput('');
-    if (recognitionRef.current && isRecording) {
+    sessionPrefixRef.current = '';
+    currentFinalRef.current = '';
+    if (recognitionRef.current && (isRecording || shouldRecordRef.current)) {
+      shouldRecordRef.current = false;
+      clearTimeout(restartTimerRef.current);
       try {
         recognitionRef.current.stop();
       } catch {}
