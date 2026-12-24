@@ -229,6 +229,7 @@ test('Code.gs authenticated CRUD, formula sanitization, live AI context + HMAC, 
     action: 'add_member',
     adminToken,
     name: '=cmd|calc',
+    studentId: '42130999',
     phone: '71336458',
     major: 'هندسة',
     notes: 'تصميم',
@@ -258,6 +259,7 @@ test('Code.gs authenticated CRUD, formula sanitization, live AI context + HMAC, 
   const aiCall = gas.fetchedCalls.find((c) => c.url.includes(':generateContent'));
   const sentPayload = JSON.parse(aiCall.opts.payload);
   assert.equal(sentPayload.contents.length, 1);
+  assert.match(sentPayload.system_instruction.parts[0].text, /رقم الملف:\s*42130999/);
   assert.match(sentPayload.system_instruction.parts[0].text, /تصميم/);
 
   // Upload rejects double extension and accepts valid PNG
